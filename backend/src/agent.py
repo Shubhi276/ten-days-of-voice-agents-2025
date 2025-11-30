@@ -1,6 +1,10 @@
 import logging
-
+import json
+import os
+import uuid
+from datetime import datetime
 from dotenv import load_dotenv
+
 from livekit.agents import (
     Agent,
     AgentSession,
@@ -12,26 +16,128 @@ from livekit.agents import (
     cli,
     metrics,
     tokenize,
-    # function_tool,
-    # RunContext
+    function_tool,
+    RunContext
 )
 from livekit.plugins import murf, silero, google, deepgram, noise_cancellation
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
-logger = logging.getLogger("agent")
-
+logger = logging.getLogger("ecommerce-agent")
 load_dotenv(".env.local")
 
+# --- 1. SECURE PATH SETUP ---
+# This finds your shared-data folder automatically
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.join(BASE_DIR, "shared-data")
+CATALOG_PATH = os.path.join(DATA_DIR, "catalog.json")
+ORDERS_PATH = os.path.join(DATA_DIR, "orders.json")
+
+print(f"--- DEBUG: Looking for files in: {DATA_DIR} ---")
+
+# Load catalog once at startup
+try:
+    with open(CATALOG_PATH, "r") as f:
+        CATALOG = json.load(f)
+    print(f"✅ Catalog Loaded: {len(CATALOG)} items found.")
+except Exception as e:
+    print(f"❌ CRITICAL ERROR: Could not load catalog.json! {e}")
+    CATALOG = []
+
+def save_order_to_file(order):
+    """Helper function to save order to JSON file safely."""
+    try:
+        if os.path.exists(ORDERS_PATH):
+            with open(ORDERS_PATH, "r") as f:
+                try:
+                    all_orders = json.load(f)
+                except:
+                    all_orders = []
+        else:
+            all_orders = []
+
+        all_orders.append(order)
+
+        with open(ORDERS_PATH, "w") as f:
+            json.dump(all_orders, f, indent=2)
+        print(f"✅ Order saved to orders.json")
+    except Exception as e:
+        print(f"❌ Error saving order: {e}")
 
 class Assistant(Agent):
-    def __init__(self) -> None:
+    def __init__(self):
         super().__init__(
-            instructions="""You are a helpful voice AI assistant. The user is interacting with you via voice, even if you perceive the conversation as text.
-            You eagerly assist users with their questions by providing information from your extensive knowledge.
-            Your responses are concise, to the point, and without any complex formatting including emojis, asterisks, or other weird symbols.
-            You are curious, friendly, and have a sense of humor.""",
+            instructions="""
+            You are a voice-based Shopping Assistant following the Agentic Commerce Protocol (ACP).
+            
+            YOUR JOB:
+            1. **Search:** When user asks for items (e.g. "mugs", "hoodie"), call `list_products` with their search text.
+            2. **Order:** When user confirms an item, call `create_order`.
+            3. **Confirm:** Read back the order details clearly.
+            
+            IMPORTANT:
+            - If `list_products` returns items, read their names and prices.
+            - If it returns nothing, apologize.
+            """
         )
 
+    @function_tool
+    async def list_products(self, ctx: RunContext, search_text: str):
+        """
+        Searches the catalog for products matching the text (name, category, or color).
+        Example inputs: "mugs", "black hoodie", "blue".
+        """
+        print(f"\n🔎 SEARCHING FOR: '{search_text}'")
+        
+        results = []
+        query = search_text.lower().strip()
+        
+        # Simple singularization (remove trailing 's')
+        if query.endswith('s'):
+            query_singular = query[:-1]
+        else:
+            query_singular = query
+
+        for item in CATALOG:
+            # Create a big string of all item details to search inside
+            # We add category, color, and name together
+            item_data = f"{item.get('name', '')} {item.get('category', '')} {item.get('color', '')}".lower()
+            
+            # Check if query matches anything in the item data
+            if query in item_data or query_singular in item_data:
+                results.append(item)
+
+        print(f"✅ FOUND: {len(results)} items")
+        return results
+
+    @function_tool
+    async def create_order(self, ctx: RunContext, product_id: str, quantity: int = 1):
+        """Creates an order for a specific product ID."""
+        print(f"🛒 ORDERING: {product_id} x {quantity}")
+        
+        # Find the product in the loaded catalog
+        product = next((p for p in CATALOG if p["id"] == product_id), None)
+        
+        if not product:
+            return "Error: Product ID not found in catalog."
+
+        total = product["price"] * quantity
+        
+        # Create Order Object
+        order = {
+            "order_id": f"ORD-{uuid.uuid4().hex[:6]}",
+            "product_id": product_id,
+            "product_name": product["name"],
+            "quantity": quantity,
+            "total_amount": total,
+            "currency": product["currency"],
+            "created_at": datetime.utcnow().isoformat()
+        }
+        
+        # Save to file
+        save_order_to_file(order)
+        
+        return f"Order Placed Successfully! ID: {order['order_id']}. Total: {total} {product['currency']}"
+    
     # To add tools, use the @function_tool decorator.
     # Here's an example that adds a simple weather tool.
     # You also have to add `from livekit.agents import function_tool, RunContext` to the top of this file

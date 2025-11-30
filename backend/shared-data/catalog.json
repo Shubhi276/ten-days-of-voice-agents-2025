@@ -1,0 +1,18 @@
+[
+  {
+    "id": "mug-001",
+    "name": "Stoneware Mug",
+    "price": 400,
+    "currency": "INR",
+    "category": "mug",
+    "color": "white"
+  },
+  {
+    "id": "hoodie-002",
+    "name": "Black Cotton Hoodie",
+    "price": 1200,
+    "currency": "INR",
+    "category": "hoodie",
+    "color": "black"
+  }
+]
